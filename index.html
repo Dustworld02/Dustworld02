@@ -1147,6 +1147,49 @@
   .doc .fiche-planning .doc-signatures > div { font-size: 0.85em; padding-top: 4px; }
   .doc .fiche-planning .chip-travail,
   .doc .fiche-planning .chip-trajet { padding: 2px 7px; margin: 2px 0; }
+  .doc .fiche-planning .doc-periode {
+    font-size: 1.02em;
+    font-weight: 700;
+    color: #1e3a8a;
+    margin: 2px 0 1px;
+  }
+  /* Cadre à remplir à la main sur la fiche hebdomadaire : heures en plus ou en
+     moins, congés, arrêt, puis les deux signatures. Tout est en em pour suivre
+     la police retenue par mesurerFichePlanning(). */
+  .doc .bloc-observations {
+    margin-top: 7px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 5px 10px 7px;
+    break-inside: avoid;
+  }
+  .doc .bloc-observations .obs-titre {
+    font-size: 0.8em;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: #475569;
+    margin-bottom: 2px;
+  }
+  .doc .obs-ligne {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    font-size: 0.92em;
+    color: #334155;
+    padding: 3px 0;
+  }
+  .doc .obs-ligne .obs-libelle { white-space: nowrap; }
+  .doc .obs-trait {
+    flex: 1;
+    min-width: 30px;
+    min-height: 1.45em;   /* de quoi écrire à la main, même sur une ligne sans libellé */
+    border-bottom: 1px dotted #94a3b8;
+    align-self: stretch;
+  }
+  .doc .obs-duo { display: flex; gap: 20px; }
+  .doc .obs-duo > .obs-ligne { flex: 1; }
+  .doc .bloc-observations .doc-signatures { margin-top: 10px; gap: 24px; }
   .doc .fiche-jours { column-count: 2; column-gap: 6mm; margin-top: 5px; }
   .doc .jour-fiche {
     break-inside: avoid;
@@ -1412,8 +1455,27 @@
     <select id="ps-salarie" style="width:100%"></select>
   </div>
   <div class="champ">
-    <label for="ps-semaine">Semaine (choisissez n'importe quel jour de la semaine voulue)</label>
+    <label for="ps-semaine" id="ps-label-semaine">Semaine (choisissez n'importe quel jour de la semaine voulue)</label>
     <input type="date" id="ps-semaine" style="width:100%">
+  </div>
+  <div class="champ">
+    <label for="ps-portee">Période à imprimer</label>
+    <select id="ps-portee" style="width:100%">
+      <option value="semaine">Cette semaine seulement</option>
+      <option value="annee">Toute une année, semaine par semaine</option>
+    </select>
+  </div>
+  <div class="champ" id="ps-champ-annee" style="display:none">
+    <label for="ps-annee">Année</label>
+    <input type="number" id="ps-annee" min="2000" max="2099" step="1" style="width:120px">
+    <div style="font-size:0.8rem; color:#6b7280; margin-top:4px" id="ps-aide-annee"></div>
+  </div>
+  <div class="champ">
+    <label style="display:flex; align-items:flex-start; gap:8px; font-weight:400; cursor:pointer">
+      <input type="checkbox" id="ps-observations" style="margin-top:3px">
+      <span>Ajouter le cadre <strong>« Observations »</strong> à remplir à la main
+        (heures supplémentaires, heures en moins, congés, arrêt) et les deux signatures.</span>
+    </label>
   </div>
   <div class="champ">
     <label for="ps-trajets">Trajets à ajouter au total (par semaine)</label>
@@ -3817,7 +3879,7 @@ var qrcode = function() {
 /* ================= Données et persistance ================= */
 
 const CLE_STOCKAGE = "planning-employes-v1";
-const VERSION = "21/10/2026 — 22"; // affiché à côté du titre pour vérifier la version du fichier
+const VERSION = "06/12/2026 — 23"; // affiché à côté du titre pour vérifier la version du fichier
 
 const HORAIRES_RAPIDES = [
   { libelle: "Matin 8h–12h",   debut: "08:00", fin: "12:00" },
@@ -3963,6 +4025,35 @@ function lundiDeLaSemaine(date) {
   const decalage = (d.getDay() + 6) % 7; // 0 = lundi
   d.setDate(d.getDate() - decalage);
   return d;
+}
+
+// « du lundi 4 au dimanche 10 janvier 2027 » : on ne répète le mois et l'année
+// que lorsqu'ils changent en cours de semaine, pour garder un titre court.
+function libellePeriodeSemaine(lundi) {
+  const fin = ajouterJours(lundi, 6);
+  const jourMois = (d) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  const complet = (d) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  if (lundi.getFullYear() !== fin.getFullYear()) {
+    return `du lundi ${complet(lundi)} au dimanche ${complet(fin)}`;
+  }
+  if (lundi.getMonth() !== fin.getMonth()) {
+    return `du lundi ${jourMois(lundi)} au dimanche ${complet(fin)}`;
+  }
+  return `du lundi ${lundi.getDate()} au dimanche ${complet(fin)}`;
+}
+
+// Tous les lundis qui tombent dans l'année : 52 la plupart du temps, 53 certaines
+// années. On part du premier lundi de l'année, jamais de celui de la semaine à
+// cheval sur l'année précédente.
+function lundisDeAnnee(annee) {
+  let lundi = lundiDeLaSemaine(new Date(annee, 0, 1));
+  if (lundi.getFullYear() < annee) lundi = ajouterJours(lundi, 7);
+  const liste = [];
+  while (lundi.getFullYear() === annee) {
+    liste.push(lundi);
+    lundi = ajouterJours(lundi, 7);
+  }
+  return liste;
 }
 
 function cleSemaine(lundi) {
@@ -10817,13 +10908,21 @@ document.getElementById("btn-valider-dupliquer").addEventListener("click", () =>
 
 /* ---------- Planning individuel par salarié (impression) ---------- */
 
-function docPlanningSalarie(emp, lundi) {
+/* Fiche hebdomadaire d'un salarié.
+   options :
+     lundiModele   semaine dont le contenu est recopié (pour répéter un même
+                   planning sur plusieurs semaines) ; par défaut, la semaine
+                   affichée en tête est aussi celle qui est lue ;
+     dateEnTete    ajoute « du lundi … au dimanche … » sous le titre ;
+     observations  ajoute le cadre à remplir à la main et les signatures. */
+function docPlanningSalarie(emp, lundi, options = {}) {
+  const lundiLu = options.lundiModele || lundi;
   const totalSemaine = { travail: 0, trajet: 0, km: 0 };
   const cartes = [];
   const couleurEmp = emp.couleur || "#1d4ed8";
 
   for (let j = 0; j < 7; j++) {
-    const date = ajouterJours(lundi, j);
+    const date = ajouterJours(lundiLu, j);
     const cellule = celluleDeDate(emp.id, date);
     const durees = dureesCellule(cellule);
     totalSemaine.travail += durees.travail;
@@ -10898,6 +10997,7 @@ function docPlanningSalarie(emp, lundi) {
     <div class="doc-ligne" style="font-size:1.12em">
       <span style="display:inline-block; width:0.85em; height:0.85em; border-radius:4px; background:${couleurEmp}; margin-right:7px; print-color-adjust:exact; -webkit-print-color-adjust:exact"></span>
       <strong>${echapper(emp.nom)}</strong>${emp.role ? ` — <span style="color:#6b7280">${echapper(emp.role)}</span>` : ""}</div>
+    ${options.dateEnTete ? `<div class="doc-periode">Semaine ${libellePeriodeSemaine(lundi)}</div>` : ""}
     <div class="fiche-jours">${cartes.join("")}</div>
     <div class="total-bande">
       ${totalTrajets > 0 ? `
@@ -10907,17 +11007,50 @@ function docPlanningSalarie(emp, lundi) {
         <span class="tb-op">=</span>` : ""}
       <span class="tb-total">Total de la semaine : <strong>${formatHeures(totalAffiche)}</strong></span>
     </div>
+    ${options.observations ? blocObservations() : `
     <div class="doc-signatures">
       <div>Le salarié</div>
       <div>L'employeur</div>
-    </div>
+    </div>`}
+    </div>`;
+}
+
+// Cadre laissé vide à l'impression : ce qui s'est réellement passé dans la
+// semaine, puis les deux signatures. Les pointillés se remplissent à la main.
+function blocObservations() {
+  const ligne = (libelle, suffixe = "") => `
+      <div class="obs-ligne"><span class="obs-libelle">${libelle}</span>
+        <span class="obs-trait"></span>${suffixe ? `<span class="obs-libelle">${suffixe}</span>` : ""}</div>`;
+  return `
+    <div class="bloc-observations">
+      <div class="obs-titre">Observations de la semaine</div>
+      <div class="obs-duo">
+        ${ligne("Heures supplémentaires", "h")}
+        ${ligne("Heures en moins", "h")}
+      </div>
+      <div class="obs-duo">
+        ${ligne("Congés / vacances — du", "")}
+        ${ligne("au", "")}
+      </div>
+      <div class="obs-duo">
+        ${ligne("Arrêt de travail / maladie — du", "")}
+        ${ligne("au", "")}
+      </div>
+      ${ligne("Autres observations")}
+      ${ligne("")}
+      <div class="doc-signatures">
+        <div>Date et signature du salarié</div>
+        <div>Date et signature de l'employeur</div>
+      </div>
     </div>`;
 }
 
 /* Cherche la plus grande police (et le nombre de colonnes) pour laquelle la
-   fiche tient sur UNE page. Mesure hors écran à la largeur réelle de la page,
-   puis fige le résultat dans le HTML rendu. */
-function ajusterFichePlanning(html, largeurMm = 273, hauteurMm = 186) {
+   fiche tient sur UNE page. Mesure hors écran à la largeur réelle de la page.
+   La mesure est séparée de son application : quand une même fiche est répétée
+   sur 52 semaines, on mesure une seule fois et on fige le même réglage partout,
+   sinon les pages n'auraient pas toutes la même taille de police. */
+function mesurerFichePlanning(html, largeurMm = 273, hauteurMm = 186) {
   const MM = 96 / 25.4;
   const mesure = document.createElement("div");
   mesure.className = "doc";
@@ -10930,12 +11063,14 @@ function ajusterFichePlanning(html, largeurMm = 273, hauteurMm = 186) {
   const hauteurMax = hauteurMm * MM * 0.97; // petite marge de sécurité
   let retenu = null;
   if (fiche && jours) {
-    for (const taille of [14, 13, 12, 11.5, 11, 10.5, 10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6]) {
+    // On cherche d'abord à garder une grande police : une colonne de plus se lit
+    // mieux qu'un texte plus petit, donc à taille égale on essaie 2, 3 puis 4.
+    for (const taille of [14, 13, 12, 11.5, 11, 10.5, 10, 9.5, 9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5, 5]) {
       fiche.style.fontSize = taille + "pt";
-      for (const colonnes of [2, 3]) {
+      for (const colonnes of [2, 3, 4]) {
         jours.style.columnCount = colonnes;
         if (mesure.getBoundingClientRect().height <= hauteurMax) {
-          retenu = { taille, colonnes };
+          retenu = { taille, colonnes, tient: true };
           break;
         }
       }
@@ -10943,12 +11078,21 @@ function ajusterFichePlanning(html, largeurMm = 273, hauteurMm = 186) {
     }
   }
   mesure.remove();
-  if (!retenu) retenu = { taille: 6, colonnes: 3 };
+  // « tient: false » : même au plus petit réglage la fiche déborde. On le dit
+  // au lieu de laisser l'impression produire deux pages par semaine en silence.
+  return retenu || { taille: 5, colonnes: 4, tient: false };
+}
+
+function appliquerFichePlanning(html, retenu) {
   return html
     .replace('<div class="fiche-planning">',
       `<div class="fiche-planning" style="font-size:${retenu.taille}pt">`)
     .replace('<div class="fiche-jours">',
       `<div class="fiche-jours" style="column-count:${retenu.colonnes}">`);
+}
+
+function ajusterFichePlanning(html, largeurMm, hauteurMm) {
+  return appliquerFichePlanning(html, mesurerFichePlanning(html, largeurMm, hauteurMm));
 }
 
 document.getElementById("btn-planning-salarie").addEventListener("click", () => {
@@ -10961,9 +11105,44 @@ document.getElementById("btn-planning-salarie").addEventListener("click", () => 
       `<option value="${e.id}">${echapper(e.nom)}${estArchive(e) ? " (ancien)" : ""}</option>`).join("") +
     `<option value="">👥 Tous les salariés en poste (une page chacun)</option>`;
   document.getElementById("ps-semaine").value = versInputDate(lundiCourant);
+  const champAnnee = document.getElementById("ps-annee");
+  if (!champAnnee.value) champAnnee.value = lundiCourant.getFullYear() + 1;
   majTrajetsPS();
+  porteePSPrecedente = document.getElementById("ps-portee").value; // rouvrir ne recoche rien
+  majPorteePS();
   document.getElementById("modale-planning-salarie").showModal();
 });
+
+let porteePSPrecedente = "semaine";
+
+// Bascule semaine / année : le champ Année et les libellés suivent le choix
+function majPorteePS() {
+  const portee = document.getElementById("ps-portee").value;
+  const annuel = portee === "annee";
+  document.getElementById("ps-champ-annee").style.display = annuel ? "" : "none";
+  document.getElementById("ps-label-semaine").textContent = annuel
+    ? "Semaine modèle : celle qui sera recopiée sur toute l'année"
+    : "Semaine (choisissez n'importe quel jour de la semaine voulue)";
+  if (annuel) {
+    const annee = Math.round(lireNombre(document.getElementById("ps-annee").value));
+    const lundis = annee > 1999 ? lundisDeAnnee(annee) : [];
+    document.getElementById("ps-aide-annee").textContent = lundis.length
+      ? `${lundis.length} semaines, du ${formatDateLongue(lundis[0])} au ` +
+        `${formatDateLongue(ajouterJours(lundis[lundis.length - 1], 6))} — une page par semaine, ` +
+        `le même planning partout, seules les dates changent.`
+      : "Indiquez une année à quatre chiffres.";
+  }
+  // Le cadre est proposé d'office au passage à l'année, mais on ne revient
+  // jamais sur un choix que l'utilisateur vient de faire : cette fonction est
+  // aussi rappelée à chaque frappe dans le champ Année.
+  if (portee !== porteePSPrecedente) {
+    if (annuel) document.getElementById("ps-observations").checked = true;
+    porteePSPrecedente = portee;
+  }
+}
+
+document.getElementById("ps-portee").addEventListener("change", majPorteePS);
+document.getElementById("ps-annee").addEventListener("input", majPorteePS);
 
 // Champ « trajets » de la modale : reflète le salarié sélectionné
 function majTrajetsPS() {
@@ -11000,12 +11179,58 @@ document.getElementById("btn-imprimer-ps").addEventListener("click", () => {
     else delete concernes[0].trajetsSemaineMin;
     sauvegarder();
   }
-  const docs = concernes.map((emp, i) => {
-    const doc = ajusterFichePlanning(docPlanningSalarie(emp, lundi));
-    return i === 0 ? doc : `<div class="saut-page">${doc}</div>`;
-  });
+  const annuel = document.getElementById("ps-portee").value === "annee";
+  const observations = document.getElementById("ps-observations").checked;
+  let lundis = [lundi];
+  if (annuel) {
+    const annee = Math.round(lireNombre(document.getElementById("ps-annee").value));
+    if (!(annee > 1999 && annee < 2100)) {
+      alert("Indiquez l'année à imprimer, à quatre chiffres (par exemple 2027).");
+      return;
+    }
+    lundis = lundisDeAnnee(annee);
+    const trop = concernes.filter(emp => !mesurerFichePlanning(
+      docPlanningSalarie(emp, lundi, { observations, dateEnTete: true, lundiModele: lundi })).tient);
+    if (trop.length && !confirm(
+      `La semaine de ${trop.map(e => e.nom).join(", ")} est trop chargée pour tenir sur une seule page ` +
+      `avec ce réglage.\n\nChaque semaine occuperait 2 feuilles, soit ${lundis.length * 2} pages au lieu de ` +
+      `${lundis.length}.\n\nAllégez la semaine modèle, ou décochez le cadre « Observations » pour gagner ` +
+      `de la place. Imprimer quand même ?`)) return;
+    // 52 pages blanches ne servent à personne : on vérifie que la semaine
+    // modèle contient bien quelque chose avant de la recopier partout.
+    const heuresSemaine = (empId) => {
+      let total = 0;
+      for (let j = 0; j < 7; j++) total += dureesCellule(celluleDeDate(empId, ajouterJours(lundi, j))).travail;
+      return total;
+    };
+    const vides = concernes.filter(emp => !(heuresSemaine(emp.id) > 0));
+    if (vides.length && !confirm(
+      `${vides.length === 1 ? vides[0].nom + " n'a" : vides.length + " salariés n'ont"} ` +
+      `aucune heure dans la semaine modèle du ${formatDateLongue(lundi)}.\n\n` +
+      `${lundis.length} pages seraient imprimées sans horaires. Continuer quand même ?`)) return;
+  }
+
+  const docs = [];
+  for (const emp of concernes) {
+    const pages = lundis.map(l => docPlanningSalarie(emp, l, {
+      observations,
+      dateEnTete: annuel,
+      lundiModele: annuel ? lundi : null,
+    }));
+    // Toutes les pages d'un même salarié ont le même contenu : une seule mesure
+    // suffit, faite sur la page dont la ligne de dates est la plus longue.
+    let iPlusLong = 0;
+    for (let i = 1; i < lundis.length; i++) {
+      if (libellePeriodeSemaine(lundis[i]).length > libellePeriodeSemaine(lundis[iPlusLong]).length) iPlusLong = i;
+    }
+    const retenu = mesurerFichePlanning(pages[iPlusLong]);
+    for (const page of pages) docs.push(appliquerFichePlanning(page, retenu));
+  }
+
   document.getElementById("modale-planning-salarie").close();
-  imprimerDocument(docs.join(""), true); // A4 paysage
+  imprimerDocument(
+    docs.map((d, i) => i === 0 ? d : `<div class="saut-page">${d}</div>`).join(""),
+    true); // A4 paysage
 });
 
 /* ---------- Duplication d'un jour vers un autre ---------- */
