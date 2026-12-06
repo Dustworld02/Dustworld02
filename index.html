@@ -1157,10 +1157,10 @@
      moins, congés, arrêt, puis les deux signatures. Tout est en em pour suivre
      la police retenue par mesurerFichePlanning(). */
   .doc .bloc-observations {
-    margin-top: 7px;
+    margin-top: 0.5em;
     border: 1px solid #cbd5e1;
     border-radius: 8px;
-    padding: 5px 10px 7px;
+    padding: 0.35em 0.7em 0.5em;
     break-inside: avoid;
   }
   .doc .bloc-observations .obs-titre {
@@ -1174,22 +1174,22 @@
   .doc .obs-ligne {
     display: flex;
     align-items: baseline;
-    gap: 7px;
+    gap: 0.5em;
     font-size: 0.92em;
     color: #334155;
-    padding: 3px 0;
+    padding: 0.2em 0;
   }
   .doc .obs-ligne .obs-libelle { white-space: nowrap; }
   .doc .obs-trait {
     flex: 1;
-    min-width: 30px;
+    min-width: 2em;
     min-height: 1.45em;   /* de quoi écrire à la main, même sur une ligne sans libellé */
     border-bottom: 1px dotted #94a3b8;
     align-self: stretch;
   }
-  .doc .obs-duo { display: flex; gap: 20px; }
+  .doc .obs-duo { display: flex; gap: 1.4em; }
   .doc .obs-duo > .obs-ligne { flex: 1; }
-  .doc .bloc-observations .doc-signatures { margin-top: 10px; gap: 24px; }
+  .doc .bloc-observations .doc-signatures { margin-top: 0.7em; gap: 1.7em; }
   .doc .fiche-jours { column-count: 2; column-gap: 6mm; margin-top: 5px; }
   .doc .jour-fiche {
     break-inside: avoid;
@@ -11198,12 +11198,15 @@ document.getElementById("btn-imprimer-ps").addEventListener("click", () => {
       `de la place. Imprimer quand même ?`)) return;
     // 52 pages blanches ne servent à personne : on vérifie que la semaine
     // modèle contient bien quelque chose avant de la recopier partout.
-    const heuresSemaine = (empId) => {
-      let total = 0;
-      for (let j = 0; j < 7; j++) total += dureesCellule(celluleDeDate(empId, ajouterJours(lundi, j))).travail;
+    const minutesSemaine = (emp) => {
+      let total = Math.max(0, Number(emp.trajetsSemaineMin) || 0);
+      for (let j = 0; j < 7; j++) {
+        const d = dureesCellule(celluleDeDate(emp.id, ajouterJours(lundi, j)));
+        total += d.travail + d.trajet;   // une semaine de trajets n'est pas une semaine vide
+      }
       return total;
     };
-    const vides = concernes.filter(emp => !(heuresSemaine(emp.id) > 0));
+    const vides = concernes.filter(emp => !(minutesSemaine(emp) > 0));
     if (vides.length && !confirm(
       `${vides.length === 1 ? vides[0].nom + " n'a" : vides.length + " salariés n'ont"} ` +
       `aucune heure dans la semaine modèle du ${formatDateLongue(lundi)}.\n\n` +
