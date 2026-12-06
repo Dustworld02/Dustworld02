@@ -80,7 +80,11 @@ Une absence **validée** marque automatiquement les journées dans le planning (
 Consommables : quantités, seuil d'alerte (lignes rouges sous le seuil), prix unitaire, entrées/sorties (journal), et **besoin théorique du mois** = besoins des clients × interventions planifiées.
 
 ### 🧰 Matériel
-Inventaire : quantité, état (bon / moyen / hors service) et localisation (dépôt, véhicule ou laissé chez un client).
+Inventaire : **référence**, quantité, état (bon / moyen / hors service) et localisation (dépôt, véhicule ou laissé chez un client).
+
+La **référence est attribuée automatiquement** à chaque ajout — `MAT-001`, `MAT-002`… — de quoi étiqueter la machine et la retrouver. Vous pouvez saisir la vôtre à la place (`CHARIOT-A`, un numéro de série…) : le champ Réf. de la barre d'ajout la prend telle quelle, et la colonne Réf. reste modifiable après coup. **Deux matériels ne peuvent pas porter la même référence**, et un numéro supprimé n'est jamais réattribué : l'étiquette d'une machine partie à la casse ne désignera jamais une autre machine. Un bouton **🏷️ Référencer les N sans réf.** apparaît tant qu'il reste du matériel non référencé, pour rattraper un inventaire existant d'un seul clic.
+
+La référence accompagne ensuite le matériel partout où il est cité — liste du matériel requis par client, fiche client imprimée, feuille d'intervention — sous la forme `MAT-003 — Autolaveuse`.
 
 ### 🚙 Véhicules
 Une fiche par véhicule : compteur km, **contrôle technique** (alerte à moins de 45 jours), **pleins de carburant** (objectif mensuel et pleins réalisés), révisions avec échéance par date ou km, matériel embarqué, km saisis au planning ce mois-ci.

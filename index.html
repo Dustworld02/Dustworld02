@@ -3925,7 +3925,7 @@ var qrcode = function() {
 /* ================= Données et persistance ================= */
 
 const CLE_STOCKAGE = "planning-employes-v1";
-const VERSION = "06/12/2026 — 24"; // affiché à côté du titre pour vérifier la version du fichier
+const VERSION = "06/12/2026 — 25"; // affiché à côté du titre pour vérifier la version du fichier
 
 const HORAIRES_RAPIDES = [
   { libelle: "Matin 8h–12h",   debut: "08:00", fin: "12:00" },
@@ -3970,11 +3970,15 @@ function migrer(d) {
   if (!(d.parametres.tauxTvaVente > 0)) d.parametres.tauxTvaVente = 20;                // TVA sur les prestations
   if (!(d.parametres.tauxChargesPatronales > 0)) d.parametres.tauxChargesPatronales = 42;
   if (typeof d.parametres.prefixeBon !== "string") d.parametres.prefixeBon = "BI";
+  if (typeof d.parametres.prefixeMateriel !== "string") d.parametres.prefixeMateriel = "MAT";
   if (typeof d.parametres.numerotation !== "object" || d.parametres.numerotation === null) {
     d.parametres.numerotation = {};
   }
   if (typeof d.parametres.numerotation.bons !== "object" || d.parametres.numerotation.bons === null) {
     d.parametres.numerotation.bons = { annee: new Date().getFullYear(), prochain: 1 };
+  }
+  if (typeof d.parametres.numerotation.materiels !== "object" || d.parametres.numerotation.materiels === null) {
+    d.parametres.numerotation.materiels = { prochain: 1 };
   }
   return d;
 }
@@ -3996,6 +4000,32 @@ function attribuerNumero(type) {
   const n = Math.max(cpt.prochain, max + 1);
   cpt.prochain = n + 1;
   return `${prefixe}-${annee}-${String(n).padStart(3, "0")}`;
+}
+
+/* Référence d'inventaire du matériel : MAT-001, MAT-002…
+   Deux différences avec la numérotation des bons : elle ne repart pas à 1
+   chaque année (une autolaveuse ne change pas de référence au 1er janvier), et
+   un numéro supprimé n'est jamais réattribué — sinon l'étiquette collée sur
+   une machine partie à la casse désignerait un jour une autre machine. D'où le
+   compteur conservé dans les paramètres, en plus du maximum constaté. */
+function attribuerReferenceMateriel() {
+  const prefixe = (donnees.parametres.prefixeMateriel || "MAT").trim() || "MAT";
+  const cpt = donnees.parametres.numerotation.materiels;
+  const re = new RegExp("^" + prefixe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-(\\d+)$", "i");
+  let max = 0;
+  for (const m of donnees.materiels) {
+    const r = re.exec((m.reference || "").trim());
+    if (r) max = Math.max(max, Number(r[1]));
+  }
+  const n = Math.max(cpt.prochain || 1, max + 1);
+  cpt.prochain = n + 1;
+  return `${prefixe}-${String(n).padStart(3, "0")}`;
+}
+
+// Une référence ne vaut que si elle ne désigne qu'un seul matériel
+function referenceMaterielLibre(reference, sauf) {
+  const r = reference.trim().toLowerCase();
+  return !donnees.materiels.some(m => m !== sauf && (m.reference || "").trim().toLowerCase() === r);
 }
 
 function chargerDonnees() {
@@ -6233,6 +6263,11 @@ function clientParNom(nom) {
 function produitParId(id) { return donnees.produits.find(p => p.id === id); }
 function materielParId(id) { return donnees.materiels.find(m => m.id === id); }
 
+// « MAT-003 — Autolaveuse » partout où le matériel est cité, pour qu'une
+// équipe sur site sache de quelle machine on parle
+const libelleMateriel = (m) =>
+  ((m.reference || "").trim() ? (m.reference || "").trim() + " — " : "") + m.nom;
+
 // Contrat applicable à un mois donné : d'abord un contrat dont les dates
 // couvrent le mois (non terminé de préférence), sinon un contrat actif.
 function contratPourMois(client, annee, mois) {
@@ -6524,11 +6559,15 @@ function rendreMateriel(zone) {
     return opts;
   };
 
+  const sansReference = donnees.materiels.filter(m => !(m.reference || "").trim()).length;
   let html = `
     <div class="ajout-vehicule no-print">
+      <input type="text" id="mat-nouvelle-ref" placeholder="Réf." title="Laissez vide : la référence sera attribuée automatiquement" style="width:110px">
       <input type="text" id="mat-nouveau-nom" placeholder="Nom du matériel (ex. : autolaveuse, aspirateur…)" style="flex:2; min-width:180px">
       <input type="number" id="mat-nouvelle-qte" min="1" value="1" title="Quantité" style="width:80px">
       <button class="primaire" data-maction="ajouter">+ Ajouter</button>
+      ${sansReference ? `<button data-maction="references-manquantes"
+        title="Donner une référence aux matériels qui n'en ont pas encore">🏷️ Référencer les ${sansReference} sans réf.</button>` : ""}
     </div>`;
 
   if (donnees.materiels.length === 0) {
@@ -6538,14 +6577,19 @@ function rendreMateriel(zone) {
     const badgesEtat = { bon: `<span class="badge ok">bon état</span>`, moyen: `<span class="badge attention">état moyen</span>`, hs: `<span class="badge alerte">hors service</span>` };
     const lignes = donnees.materiels.map(m => `
       <tr class="${m.etat === "hs" ? "ligne-alerte" : ""}">
+        <td><input type="text" data-mchange="reference" data-mid="${m.id}"
+          value="${echapperAttr(m.reference || "")}" placeholder="—" title="Référence d'inventaire"></td>
         <td><input type="text" data-mchange="nom" data-mid="${m.id}" value="${echapper(m.nom)}"></td>
         <td class="num"><input class="etroit" type="number" min="1" data-mchange="qte" data-mid="${m.id}" value="${m.qte || 1}"></td>
-        <td style="white-space:nowrap">
-          <select data-mchange="etat" data-mid="${m.id}">
-            <option value="bon"${(m.etat || "bon") === "bon" ? " selected" : ""}>Bon état</option>
-            <option value="moyen"${m.etat === "moyen" ? " selected" : ""}>État moyen</option>
-            <option value="hs"${m.etat === "hs" ? " selected" : ""}>Hors service</option>
-          </select> ${badgesEtat[m.etat || "bon"] || ""}</td>
+        <td>
+          <div style="display:flex; align-items:center; gap:6px">
+            <select data-mchange="etat" data-mid="${m.id}" style="flex:1; min-width:90px">
+              <option value="bon"${(m.etat || "bon") === "bon" ? " selected" : ""}>Bon état</option>
+              <option value="moyen"${m.etat === "moyen" ? " selected" : ""}>État moyen</option>
+              <option value="hs"${m.etat === "hs" ? " selected" : ""}>Hors service</option>
+            </select>
+            <span style="white-space:nowrap">${badgesEtat[m.etat || "bon"] || ""}</span>
+          </div></td>
         <td><select data-mchange="localisation" data-mid="${m.id}">${optionsLocalisation(m.localisation)}</select></td>
         <td class="no-print" style="width:40px"><button data-maction="supprimer" data-mid="${m.id}" title="Supprimer">✕</button></td>
       </tr>`).join("");
@@ -6553,13 +6597,16 @@ function rendreMateriel(zone) {
     html += `
     <div style="overflow-x:auto">
     <table class="tableau-gestion">
-      <thead><tr><th>Matériel</th><th class="num" style="width:70px">Qté</th>
+      <thead><tr><th style="width:110px">Réf.</th><th>Matériel</th><th class="num" style="width:70px">Qté</th>
         <th style="width:220px">État</th><th style="width:220px">Localisation</th><th class="no-print" style="width:40px"></th></tr></thead>
       <tbody>${lignes}</tbody>
     </table>
     </div>
     <div class="note-onglet">La localisation indique où se trouve le matériel : au dépôt, dans un véhicule
-      ou laissé chez un client.</div>`;
+      ou laissé chez un client.<br>
+      La <strong>référence</strong> est attribuée toute seule à l'ajout (${echapper(donnees.parametres.prefixeMateriel || "MAT")}-001,
+      -002…) : à coller sur la machine pour la retrouver. Vous pouvez la remplacer par la vôtre ;
+      deux matériels ne peuvent pas porter la même. Un numéro supprimé n'est jamais réattribué.</div>`;
   }
   zone.innerHTML = html;
 }
@@ -6575,7 +6622,26 @@ document.getElementById("zone-planning").addEventListener("click", (e) => {
       const nom = champNom.value.trim();
       if (!nom) { champNom.focus(); return; }
       const qte = Math.max(1, Math.round(lireNombre(document.getElementById("mat-nouvelle-qte").value)) || 1);
-      donnees.materiels.push({ id: nouvelId("mat"), nom, qte, etat: "bon", localisation: { type: "depot" } });
+      const champRef = document.getElementById("mat-nouvelle-ref");
+      const refSaisie = champRef.value.trim();
+      if (refSaisie && !referenceMaterielLibre(refSaisie, null)) {
+        alert(`La référence « ${refSaisie} » est déjà utilisée par un autre matériel.`);
+        champRef.focus();
+        return;
+      }
+      donnees.materiels.push({
+        id: nouvelId("mat"), nom, qte, etat: "bon", localisation: { type: "depot" },
+        reference: refSaisie || attribuerReferenceMateriel(),
+      });
+      champRef.value = "";
+      break;
+    }
+    case "references-manquantes": {
+      const sans = donnees.materiels.filter(x => !(x.reference || "").trim());
+      if (!sans.length) return;
+      if (!confirm(`Attribuer une référence à ${sans.length} matériel(s) qui n'en ont pas ?\n\n` +
+        `Ceux qui en ont déjà une ne sont pas touchés.`)) return;
+      for (const x of sans) x.reference = attribuerReferenceMateriel();
       break;
     }
     case "supprimer": {
@@ -6600,7 +6666,16 @@ document.getElementById("zone-planning").addEventListener("change", (e) => {
   const m = donnees.materiels.find(x => x.id === el.dataset.mid);
   if (!m) return;
   const prop = el.dataset.mchange;
-  if (prop === "nom") {
+  if (prop === "reference") {
+    const ref = el.value.trim();
+    if (ref && !referenceMaterielLibre(ref, m)) {
+      alert(`La référence « ${ref} » est déjà utilisée par un autre matériel.`);
+    } else if (ref) {
+      m.reference = ref;
+    } else {
+      delete m.reference;   // on accepte de la retirer : le bouton 🏷️ la rendra
+    }
+  } else if (prop === "nom") {
     if (el.value.trim()) m.nom = el.value.trim();
   } else if (prop === "qte") {
     m.qte = Math.max(1, Math.round(lireNombre(el.value)) || 1);
@@ -6710,12 +6785,13 @@ function carteClient(cli) {
   }).join("");
 
   // --- Matériel nécessaire ---
-  const optionsMateriels = donnees.materiels.map(m => `<option value="${m.id}">${echapper(m.nom)}</option>`).join("");
+  const optionsMateriels = donnees.materiels.map(m =>
+    `<option value="${m.id}">${echapper(libelleMateriel(m))}</option>`).join("");
   const lignesMatRequis = (cli.materielRequis || []).map((r, i) => {
     const m = materielParId(r.materielId);
     return `
     <div class="ligne-item">
-      <span class="texte">${m ? echapper(m.nom) : "(matériel supprimé)"}
+      <span class="texte">${m ? echapper(libelleMateriel(m)) : "(matériel supprimé)"}
         ${m ? `<small style="color:#6b7280">— ${libelleLocalisation(m.localisation)}</small>` : ""}</span>
       <button class="no-print" data-caction="supprimer-materiel-requis" data-cid="${cli.id}" data-idx="${i}" title="Retirer">✕</button>
     </div>`;
@@ -7860,7 +7936,7 @@ function docChecklistClient(cli) {
   }).join("");
   const materiels = (cli.materielRequis || []).map(r => {
     const m = materielParId(r.materielId);
-    return m ? `<div class="doc-ligne">☐&nbsp; ${echapper(m.nom)}</div>` : "";
+    return m ? `<div class="doc-ligne">☐&nbsp; ${echapper(libelleMateriel(m))}</div>` : "";
   }).join("");
 
   return `
@@ -7899,7 +7975,7 @@ function docFicheClient(cli) {
   }).join("");
   const materiels = (cli.materielRequis || []).map(r => {
     const m = materielParId(r.materielId);
-    return m ? `<div class="doc-ligne">• ${echapper(m.nom)} — ${libelleLocalisation(m.localisation)}</div>` : "";
+    return m ? `<div class="doc-ligne">• ${echapper(libelleMateriel(m))} — ${libelleLocalisation(m.localisation)}</div>` : "";
   }).join("");
 
   return `
