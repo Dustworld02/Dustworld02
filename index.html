@@ -1367,6 +1367,9 @@
     <button id="btn-effacer" class="action-semaine">🗑️ Vider la semaine</button>
     <button id="btn-jour" class="action-planning">📆 Dupliquer un jour…</button>
     <button id="btn-planning-salarie" class="action-planning">👤 Planning salarié…</button>
+    <button id="btn-annee" class="action-semaine">🗓️ Remplir une année…</button>
+    <button id="btn-annuler-annee-barre" class="action-semaine" style="display:none"
+      title="Rétablir les semaines telles qu'elles étaient avant le remplissage">↩︎ Annuler le remplissage</button>
     <input type="text" id="recherche-clients" class="action-clients" placeholder="🔍 Rechercher un client…" style="min-width:220px">
   </div>
 
@@ -1488,6 +1491,49 @@
   <div class="actions-modale">
     <button id="btn-fermer-ps">Fermer</button>
     <button class="primaire" id="btn-imprimer-ps">🖨️ Imprimer / PDF</button>
+  </div>
+</dialog>
+
+<!-- Modale de remplissage d'une année entière à partir de la semaine affichée -->
+<dialog id="modale-annee">
+  <h2>🗓️ Remplir une année</h2>
+  <p style="font-size:0.85rem; color:#6b7280; margin-bottom:14px">
+    Recopie la <strong>semaine affichée</strong> sur toutes les semaines d'une année, pour un salarié.
+    Les autres salariés ne sont pas touchés.
+  </p>
+  <div class="champ">
+    <label for="an-salarie">Salarié</label>
+    <select id="an-salarie" style="width:100%"></select>
+  </div>
+  <div class="champ">
+    <label>Semaine modèle (celle qui est affichée)</label>
+    <div id="an-modele" style="font-weight:600; color:var(--navy-700)"></div>
+  </div>
+  <div class="champ">
+    <label for="an-annee">Année à remplir</label>
+    <input type="number" id="an-annee" min="2000" max="2099" step="1" style="width:120px">
+  </div>
+  <div class="champ">
+    <label style="display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer">
+      <input type="radio" name="an-ecrase" value="vides" checked>
+      Ne remplir que les semaines <strong>encore vides</strong> pour ce salarié
+    </label>
+    <label style="display:flex; align-items:center; gap:8px; font-weight:400; cursor:pointer">
+      <input type="radio" name="an-ecrase" value="tout">
+      Remplacer aussi les semaines déjà remplies
+    </label>
+  </div>
+  <div class="champ">
+    <label style="display:flex; align-items:flex-start; gap:8px; font-weight:400; cursor:pointer">
+      <input type="checkbox" id="an-feries" checked style="margin-top:3px">
+      <span>Marquer les <strong>jours fériés</strong> : ces journées sont posées en « férié »
+        au lieu d'être planifiées.</span>
+    </label>
+  </div>
+  <div id="an-resume" class="note-onglet" style="margin-top:4px"></div>
+  <div class="actions-modale">
+    <button id="btn-annuler-annee">Annuler</button>
+    <button class="primaire" id="btn-valider-annee">Remplir l'année</button>
   </div>
 </dialog>
 
@@ -3879,7 +3925,7 @@ var qrcode = function() {
 /* ================= Données et persistance ================= */
 
 const CLE_STOCKAGE = "planning-employes-v1";
-const VERSION = "06/12/2026 — 23"; // affiché à côté du titre pour vérifier la version du fichier
+const VERSION = "06/12/2026 — 24"; // affiché à côté du titre pour vérifier la version du fichier
 
 const HORAIRES_RAPIDES = [
   { libelle: "Matin 8h–12h",   debut: "08:00", fin: "12:00" },
@@ -4428,6 +4474,7 @@ function majBarres() {
   }
   document.getElementById("sous-barre").classList.toggle("vide", !sousBarreUtile);
   document.getElementById("legende").style.display = estPlanning ? "" : "none";
+  majBoutonAnnulerAnnee();   // il n'a de sens que s'il y a un remplissage à défaire
 }
 
 /* ---------- Vue semaine ---------- */
@@ -10857,6 +10904,174 @@ document.getElementById("btn-valider-copier").addEventListener("click", () => {
   sauvegarder();
   rendre();
   document.getElementById("modale-copier").close();
+});
+
+/* ---------- Remplir une année à partir de la semaine affichée ----------
+
+   Écriture en masse : 52 semaines d'un coup. Trois précautions, dans l'ordre
+   d'importance : on annonce exactement ce qui va être écrit et ce qui sera
+   conservé AVANT de valider, on ne touche par défaut qu'aux semaines vides, et
+   on garde en mémoire l'état d'avant pour pouvoir tout rétablir d'un bouton. */
+
+let remplissagePrecedent = null;   // { empId, nom, annee, avant: { cle: cellulesOuNull } }
+
+const joursSalarieSemaine = (cle, empId) =>
+  Object.keys(((donnees.semaines[cle] || {})[empId]) || {}).length;
+
+// Ce que le remplissage ferait, sans rien écrire : de quoi l'annoncer d'abord.
+function planRemplissageAnnee(empId, lundiModele, annee, opts) {
+  const modele = (donnees.semaines[cleSemaine(lundiModele)] || {})[empId] || null;
+  const aEcrire = [], conservees = [];
+  let feries = 0;
+  if (!modele || !Object.keys(modele).length) return { modele: null, aEcrire, conservees, feries };
+  for (const lundi of lundisDeAnnee(annee)) {
+    const cle = cleSemaine(lundi);
+    const occupee = joursSalarieSemaine(cle, empId) > 0;
+    if (occupee && opts.seulementVides) { conservees.push(cle); continue; }
+    aEcrire.push({ cle, lundi, remplace: occupee });
+    if (opts.marquerFeries) {
+      for (let j = 0; j < 7; j++) if (modele[j] && estFerie(ajouterJours(lundi, j))) feries++;
+    }
+  }
+  return { modele, aEcrire, conservees, feries };
+}
+
+function appliquerRemplissageAnnee(emp, annee, plan, opts) {
+  // La semaine modèle peut faire partie des semaines réécrites (si l'on
+  // affiche déjà une semaine de l'année visée) : on la fige avant d'écrire.
+  const fige = JSON.stringify(plan.modele);
+  const avant = {};
+  for (const { cle, lundi } of plan.aEcrire) {
+    avant[cle] = (donnees.semaines[cle] || {})[emp.id]
+      ? JSON.stringify(donnees.semaines[cle][emp.id]) : null;
+    const semaine = JSON.parse(fige);
+    if (opts.marquerFeries) {
+      for (let j = 0; j < 7; j++) {
+        if (semaine[j] && estFerie(ajouterJours(lundi, j))) semaine[j] = { type: "ferie" };
+      }
+    }
+    if (!donnees.semaines[cle]) donnees.semaines[cle] = {};
+    donnees.semaines[cle][emp.id] = semaine;
+  }
+  remplissagePrecedent = { empId: emp.id, nom: emp.nom, annee, avant };
+}
+
+function majBoutonAnnulerAnnee() {
+  const b = document.getElementById("btn-annuler-annee-barre");
+  const montrer = !!remplissagePrecedent && vue === "semaine";
+  b.style.display = montrer ? "" : "none";
+  if (montrer) b.textContent = `↩︎ Annuler le remplissage ${remplissagePrecedent.annee}`;
+}
+
+function majResumeAnnee() {
+  const emp = donnees.employes.find(e => e.id === document.getElementById("an-salarie").value);
+  const annee = Math.round(lireNombre(document.getElementById("an-annee").value));
+  const zone = document.getElementById("an-resume");
+  const bouton = document.getElementById("btn-valider-annee");
+  if (!emp || !(annee > 1999 && annee < 2100)) {
+    zone.textContent = "Choisissez un salarié et une année à quatre chiffres.";
+    bouton.disabled = true;
+    return;
+  }
+  const opts = lireOptionsAnnee();
+  const plan = planRemplissageAnnee(emp.id, lundiCourant, annee, opts);
+  if (!plan.modele) {
+    zone.innerHTML = `<strong>${echapper(emp.nom)}</strong> n'a aucune journée dans la semaine affichée :
+      il n'y a rien à recopier. Remplissez d'abord sa semaine type, puis revenez ici.`;
+    bouton.disabled = true;
+    return;
+  }
+  const remplacees = plan.aEcrire.filter(x => x.remplace).length;
+  bouton.disabled = plan.aEcrire.length === 0;
+  zone.innerHTML =
+    `<strong>${plan.aEcrire.length} semaine(s)</strong> seront écrites pour ${echapper(emp.nom)} en ${annee}` +
+    (remplacees ? ` — dont <strong>${remplacees} qui contiennent déjà des horaires</strong> et seront remplacées` : "") +
+    (plan.conservees.length ? ` ; ${plan.conservees.length} semaine(s) déjà remplies seront conservées` : "") +
+    (plan.feries ? ` ; ${plan.feries} journée(s) tombant un jour férié seront posées en « férié »` : "") +
+    `.` +
+    (plan.aEcrire.length === 0 ? ` Rien à faire avec ces réglages.` : "");
+}
+
+function lireOptionsAnnee() {
+  return {
+    seulementVides: document.querySelector('input[name="an-ecrase"]:checked').value === "vides",
+    marquerFeries: document.getElementById("an-feries").checked,
+  };
+}
+
+document.getElementById("btn-annee").addEventListener("click", () => {
+  const actifs = employesActifs();
+  if (actifs.length === 0) {
+    alert("Ajoutez d'abord vos salariés dans l'onglet 👥 Personnel.");
+    return;
+  }
+  const sel = document.getElementById("an-salarie");
+  const choixPrecedent = sel.value;
+  sel.innerHTML = actifs.map(e =>
+    `<option value="${e.id}">${echapper(e.nom)}</option>`).join("");
+  if (actifs.some(e => e.id === choixPrecedent)) sel.value = choixPrecedent;
+  document.getElementById("an-modele").textContent =
+    `Semaine du ${formatDateLongue(lundiCourant)} au ${formatDateLongue(ajouterJours(lundiCourant, 6))}`;
+  const champAnnee = document.getElementById("an-annee");
+  if (!champAnnee.value) champAnnee.value = lundiCourant.getFullYear() + 1;
+  majResumeAnnee();
+  document.getElementById("modale-annee").showModal();
+});
+
+for (const id of ["an-salarie", "an-annee", "an-feries"]) {
+  document.getElementById(id).addEventListener("input", majResumeAnnee);
+}
+for (const radio of document.querySelectorAll('input[name="an-ecrase"]')) {
+  radio.addEventListener("change", majResumeAnnee);
+}
+
+document.getElementById("btn-annuler-annee").addEventListener("click", () => {
+  document.getElementById("modale-annee").close();
+});
+
+document.getElementById("btn-valider-annee").addEventListener("click", () => {
+  const emp = donnees.employes.find(e => e.id === document.getElementById("an-salarie").value);
+  const annee = Math.round(lireNombre(document.getElementById("an-annee").value));
+  if (!emp || !(annee > 1999 && annee < 2100)) return;
+  const opts = lireOptionsAnnee();
+  const plan = planRemplissageAnnee(emp.id, lundiCourant, annee, opts);
+  if (!plan.modele || !plan.aEcrire.length) return;
+
+  const remplacees = plan.aEcrire.filter(x => x.remplace).length;
+  if (!confirm(
+    `Remplir ${annee} pour ${emp.nom} ?\n\n` +
+    `• ${plan.aEcrire.length} semaine(s) seront écrites avec la semaine du ${formatDateLongue(lundiCourant)}\n` +
+    (remplacees ? `• ${remplacees} de ces semaines contiennent déjà des horaires : ils seront REMPLACÉS\n` : "") +
+    (plan.conservees.length ? `• ${plan.conservees.length} semaine(s) déjà remplies seront laissées telles quelles\n` : "") +
+    (plan.feries ? `• ${plan.feries} journée(s) fériée(s) seront posées en « férié »\n` : "") +
+    `\nLe bouton « ↩︎ Annuler le remplissage » permettra de tout rétablir tant que vous ne ` +
+    `rechargez pas la page.`)) return;
+
+  appliquerRemplissageAnnee(emp, annee, plan, opts);
+  sauvegarder();
+  majBoutonAnnulerAnnee();
+  document.getElementById("modale-annee").close();
+  lundiCourant = lundisDeAnnee(annee)[0];   // on montre le résultat
+  if (vue !== "semaine" && vue !== "mois") vue = "semaine";
+  rendre();
+});
+
+document.getElementById("btn-annuler-annee-barre").addEventListener("click", () => {
+  const r = remplissagePrecedent;
+  if (!r) return;
+  const cles = Object.keys(r.avant);
+  if (!confirm(`Rétablir les ${cles.length} semaine(s) de ${r.nom} telles qu'elles étaient ` +
+    `avant le remplissage de ${r.annee} ?`)) return;
+  for (const cle of cles) {
+    if (!donnees.semaines[cle]) continue;
+    if (r.avant[cle] === null) delete donnees.semaines[cle][r.empId];
+    else donnees.semaines[cle][r.empId] = JSON.parse(r.avant[cle]);
+    if (!Object.keys(donnees.semaines[cle]).length) delete donnees.semaines[cle];
+  }
+  remplissagePrecedent = null;
+  sauvegarder();
+  majBoutonAnnulerAnnee();
+  rendre();
 });
 
 document.getElementById("btn-dupliquer").addEventListener("click", () => {
